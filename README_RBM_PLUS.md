@@ -9,6 +9,7 @@ This branch turns the original RoboBenchMart evaluation code into a small, repro
 - Added an OpenPI-RoboBenchMart contract checker in `scripts/check_openpi_rbm_contract.py`.
 - Added per-episode `metrics.csv`, aggregate `summary.json`, and `failure_report.md` outputs to `scripts/eval_policy_client.py`.
 - Added optional `--clip-actions` action-space safety adapter after contract checking found action bound violations.
+- Added optional `--exec-horizon` receding-horizon execution. Instead of blindly executing the full 50-step action chunk, the evaluator can execute only the first K actions and then re-query the VLA policy with fresh observations.
 - Fixed `scripts/eval_policy_composite_client.py` so composite tasks use the in-repo websocket client and the same observation keys as atomic tasks.
 - Fixed `PickFromFloor` environment startup by importing `get_actor_obb`.
 
@@ -59,7 +60,8 @@ python scripts/eval_policy_client.py \
   --num-traj 3 \
   --save-video \
   --sim-backend cpu \
-  --clip-actions
+  --clip-actions \
+  --exec-horizon 10
 ```
 
 Outputs are written under:
@@ -83,7 +85,20 @@ The first contract check found that OpenPI and RoboBenchMart were connected corr
 
 The evaluator now supports `--clip-actions`, which clips policy outputs into `env.action_space` before stepping the simulator. This changed the project from a bare rollout script into a small VLA evaluation lab with interface validation and failure analysis.
 
-## 20-Rollout Benchmark Results
+## Main Improvement: pi0.5 + Safe Receding-Horizon Control
+
+The strongest result is on `PickToBasketContNiveaEnv` with 20 evaluation rollouts:
+
+| Policy / Execution | Episodes | Horizon | Success | Non-target moved | Mean server infer |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| pi0 + clipped actions | 20 | 500 | 10% | 25% | 81.2 ms |
+| pi0.5 + clipped actions | 20 | 600 | 55% | 10% | 197.1 ms |
+| pi0.5 + clipped actions + RHC-10 | 20 | 600 | 75% | 5% | 86.0 ms |
+| pi0.5 + clipped actions + RHC-10 | 20 | 800 | 90% | 0% | 86.6 ms |
+
+This is the main project contribution: contract checking found action-space issues, clipping removed unsafe action bound violations, and receding-horizon execution reduced open-loop drift by re-querying the VLA policy every 10 simulator steps. The best setting reached 18/20 successful rollouts on the same task.
+
+## Multi-Task Diagnostic Results
 
 These runs were done on a cloud RTX 4090 machine. The policy server used GPU inference; the simulator used CPU headless mode because the first GPU-simulation run needed to download SAPIEN PhysX GPU binaries.
 
@@ -97,4 +112,4 @@ The small benchmark demonstrates the full VLA evaluation loop: multi-camera RGB 
 
 ## Notes
 
-The lightweight run is intentionally small and should not be read as a final model-quality claim. The useful contribution here is the reproducible OpenPI-RoboBenchMart integration, action-space contract checking, action clipping adapter, task-level failure reports, and multi-task benchmark. Next steps are to run more seeds, finish GPU simulator setup, evaluate `pi0.5`, and add deeper geometric diagnostics such as end-effector-to-target distance curves.
+The useful contribution here is the reproducible OpenPI-RoboBenchMart integration, action-space contract checking, action clipping adapter, receding-horizon execution, task-level failure reports, and multi-task benchmark. The best pi0.5 setting reaches 90% success on a 20-rollout PickToBasket benchmark, while the harder tasks remain useful failure cases for further diagnosis.

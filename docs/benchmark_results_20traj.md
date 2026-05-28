@@ -8,6 +8,8 @@ Simulator: RoboBenchMart / ManiSkill headless CPU backend
 
 Safety adapter: `--clip-actions`
 
+Control improvement: `--exec-horizon 10` for the best pi0.5 run
+
 ## Contract Check
 
 Before action clipping, `scripts/check_openpi_rbm_contract.py` found:
@@ -23,6 +25,19 @@ This motivated the `--clip-actions` option in `scripts/eval_policy_client.py`.
 
 ## Results
 
+### Policy/Execution Ablation on PickToBasket Nivea
+
+| Policy / execution | Episodes | Horizon | Success rate | Any object placed | Non-target moved | Mean server infer |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| pi0 + clipped actions | 20 | 500 | 10% | 10% | 25% | 81.2 ms |
+| pi0.5 + clipped actions | 20 | 600 | 55% | 55% | 10% | 197.1 ms |
+| pi0.5 + clipped actions + RHC-10 | 20 | 600 | 75% | 80% | 5% | 86.0 ms |
+| pi0.5 + clipped actions + RHC-10 | 20 | 800 | 90% | 90% | 0% | 86.6 ms |
+
+The best setting succeeds on 18/20 rollouts.
+
+### Multi-Task Diagnostics
+
 | Task | Scene split | Episodes | Horizon | Success rate | Any object placed | Non-target moved | Mean action smoothness | Mean server infer |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | PickToBasketContNiveaEnv | seen | 20 | 500 | 10% | 10% | 25% | 0.0516 | 81.2 ms |
@@ -36,7 +51,8 @@ The project result is not framed as a new state-of-the-art policy. Its contribut
 - The original unbounded policy actions produced zero-success smoke tests.
 - The contract checker found a concrete action-space mismatch.
 - The clipping adapter removed action bound violations.
-- Two tasks recovered non-zero success rates on 20-rollout benchmarks.
+- pi0.5 plus receding-horizon execution improved PickToBasket Nivea from 55% to 90%.
+- Two additional tasks are kept as diagnostic benchmarks rather than hidden.
 - The hardest tested task, `MoveFromBoardToBoard`, still failed and showed high non-target displacement, which is useful failure evidence rather than a silent aggregate score.
 
 ## Reproduction Commands

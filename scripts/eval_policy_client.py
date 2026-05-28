@@ -187,6 +187,12 @@ def parse_args(args=None):
     parser.add_argument("--save-video", action="store_true", help="whether or not to save videos locally")
     parser.add_argument("--save-traj", action="store_true", help="whether or not to save trajectory locally")
     parser.add_argument("--clip-actions", action="store_true", help="clip policy actions to the environment action space")
+    parser.add_argument(
+        "--exec-horizon",
+        type=int,
+        default=None,
+        help="number of actions to execute from each predicted action chunk before re-querying the policy",
+    )
     parser.add_argument("--traj-name", type=str, help="The name of the trajectory .h5 file that will be created.")
     parser.add_argument("--shader", default="default", type=str, help="Change shader used for rendering. Default is 'default' which is very fast. Can also be 'rt' for ray tracing and generating photo-realistic renders. Can also be 'rt-fast' for a faster but lower quality ray-traced renderer")
      
@@ -296,6 +302,8 @@ def main(args) -> str:
             obs_prepared = prepare_obs(obs, language_instruction, i)
             response = client.infer(obs_prepared)
             actions = response["actions"]
+            if args.exec_horizon is not None:
+                actions = actions[: args.exec_horizon]
             policy_infer_ms.append(response.get("policy_timing", {}).get("infer_ms"))
             server_infer_ms.append(response.get("server_timing", {}).get("infer_ms"))
 
