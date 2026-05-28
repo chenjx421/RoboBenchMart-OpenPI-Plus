@@ -6,6 +6,7 @@ import os
 from copy import deepcopy
 import time
 import argparse
+import csv
 import gymnasium as gym
 import numpy as np
 from tqdm import tqdm
@@ -28,6 +29,75 @@ from dsynth.web_utils import WebsocketClient
 
 OPEN = 1
 CLOSED = -1
+
+
+def _info_scalar(info, key, default=None):
+    if key not in info:
+        return default
+    value = info[key]
+    if hasattr(value, "__len__") and not isinstance(value, (str, bytes)):
+        value = value[0]
+    if hasattr(value, "item"):
+        return value.item()
+    return value
+
+
+def _mean_or_none(values):
+    values = [value for value in values if value is not None]
+    return float(np.mean(values)) if values else None
+
+
+def _action_smoothness(actions):
+    if len(actions) < 2:
+        return 0.0
+    actions = np.asarray(actions, dtype=np.float32)
+    return float(np.linalg.norm(np.diff(actions, axis=0), axis=1).mean())
+
+
+def write_metrics(output_dir, rows, output_h5_path, env_id, args):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    csv_path = output_dir / "metrics.csv"
+    fieldnames = [
+        "traj_idx",
+        "seed",
+        "robot_init_pose_seed",
+        "success",
+        "elapsed_steps",
+        "action_smoothness",
+        "mean_policy_infer_ms",
+        "mean_server_infer_ms",
+    ]
+    with csv_path.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    successes = [row["success"] for row in rows]
+    lengths = [row["elapsed_steps"] for row in rows]
+    summary = {
+        "env_id": env_id,
+        "scene_dir": args.scene_dir,
+        "eval_subdir": args.eval_subdir,
+        "num_traj": len(rows),
+        "success_rate": float(np.mean(successes)) if successes else 0.0,
+        "avg_episode_length": float(np.mean(lengths)) if lengths else 0.0,
+        "max_episode_length": int(np.max(lengths)) if lengths else 0,
+        "successful_seeds": [row["seed"] for row in rows if row["success"]],
+        "failed_seeds": [row["seed"] for row in rows if not row["success"]],
+        "mean_action_smoothness": _mean_or_none([row["action_smoothness"] for row in rows]),
+        "mean_policy_infer_ms": _mean_or_none([row["mean_policy_infer_ms"] for row in rows]),
+        "mean_server_infer_ms": _mean_or_none([row["mean_server_infer_ms"] for row in rows]),
+        "trajectory_h5": output_h5_path,
+        "metrics_csv": str(csv_path),
+    }
+    summary_path = output_dir / "summary.json"
+    with summary_path.open("w") as f:
+        json.dump(summary, f, indent=2)
+
+    return summary
+
 
 def prepare_obs(obs_raw, language_instruction, time_step):
     left_base_camera_link = obs_raw['sensor_data']['left_base_camera_link']['rgb'][0].cpu().numpy()
@@ -147,6 +217,8 @@ def main(args) -> str:
     reset_options={'reconfigure': True}
 
     successfull_episodes = []
+    episode_rows = []
+    metrics_output_dir = osp.join(record_dir, args.eval_subdir)
 
     for traj_idx in range(args.num_traj):
         if json_path is not None:
@@ -162,18 +234,27 @@ def main(args) -> str:
         language_instruction = env.language_instructions[0]
 
         i = 0
+        episode_actions = []
+        policy_infer_ms = []
+        server_infer_ms = []
         # for i in range(args.max_horizon):
         while True:
             # obs['timestep_pad_mask'] = obs['timestep_pad_mask'].astype(np.bool_)
             obs_prepared = prepare_obs(obs, language_instruction, i)
-            actions = client.infer(obs_prepared)["actions"]
+            response = client.infer(obs_prepared)
+            actions = response["actions"]
+            policy_infer_ms.append(response.get("policy_timing", {}).get("infer_ms"))
+            server_infer_ms.append(response.get("server_timing", {}).get("infer_ms"))
 
             for action in actions:
                 action = action.astype(np.float32)
                 action[8] = 0
                 action[9] = 0
+                episode_actions.append(action.copy())
                 obs, reward, done, trunc, info = env.step(action)
                 i += 1
+                if done or trunc or i >= args.max_horizon:
+                    break
 
             if args.vis:
                 env.render()
@@ -191,6 +272,18 @@ def main(args) -> str:
         solution_episode_lengths.append(elapsed_steps)
 
         successes.append(success)
+        episode_rows.append(
+            {
+                "traj_idx": traj_idx,
+                "seed": seed,
+                "robot_init_pose_seed": init_pose_seed,
+                "success": bool(success),
+                "elapsed_steps": int(elapsed_steps),
+                "action_smoothness": _action_smoothness(episode_actions),
+                "mean_policy_infer_ms": _mean_or_none(policy_infer_ms),
+                "mean_server_infer_ms": _mean_or_none(server_infer_ms),
+            }
+        )
 
         if args.save_traj:
             env.flush_trajectory()
@@ -207,7 +300,9 @@ def main(args) -> str:
             )
         )
 
+    summary = write_metrics(metrics_output_dir, episode_rows, output_h5_path, env_id, args)
     print("Results:", successfull_episodes, len(successfull_episodes),  len(successfull_episodes)/len(successes))
+    print("Summary:", json.dumps(summary, indent=2))
     env.close()
     return output_h5_path
 

@@ -7,6 +7,7 @@ from transforms3d.euler import euler2quat
 from mani_skill.utils import common, sapien_utils
 from mani_skill.sensors.camera import CameraConfig
 from mani_skill.utils.building import actors
+from mani_skill.examples.motionplanning.base_motionplanner.utils import get_actor_obb
 from mani_skill.utils.registration import register_env
 
 from mani_skill.utils.structs.pose import Pose
