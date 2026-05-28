@@ -54,6 +54,16 @@ def _action_smoothness(actions):
     return float(np.linalg.norm(np.diff(actions, axis=0), axis=1).mean())
 
 
+def _action_bounds_metrics(actions, action_space):
+    if not actions:
+        return 0.0, 0.0
+    actions = np.asarray(actions, dtype=np.float32)
+    low = np.asarray(action_space.low, dtype=np.float32)
+    high = np.asarray(action_space.high, dtype=np.float32)
+    out_of_bounds = (actions < low) | (actions > high)
+    return float(np.mean(out_of_bounds)), float(np.max(np.abs(actions)))
+
+
 def write_metrics(output_dir, rows, output_h5_path, env_id, args):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -65,7 +75,12 @@ def write_metrics(output_dir, rows, output_h5_path, env_id, args):
         "robot_init_pose_seed",
         "success",
         "elapsed_steps",
+        "any_obj_placed",
+        "any_non_target_displaced",
+        "final_robot_static",
         "action_smoothness",
+        "action_out_of_bounds_ratio",
+        "max_abs_action",
         "mean_policy_infer_ms",
         "mean_server_infer_ms",
     ]
@@ -87,6 +102,9 @@ def write_metrics(output_dir, rows, output_h5_path, env_id, args):
         "successful_seeds": [row["seed"] for row in rows if row["success"]],
         "failed_seeds": [row["seed"] for row in rows if not row["success"]],
         "mean_action_smoothness": _mean_or_none([row["action_smoothness"] for row in rows]),
+        "mean_action_out_of_bounds_ratio": _mean_or_none([row["action_out_of_bounds_ratio"] for row in rows]),
+        "any_obj_placed_rate": float(np.mean([row["any_obj_placed"] for row in rows])) if rows else 0.0,
+        "non_target_displacement_rate": float(np.mean([row["any_non_target_displaced"] for row in rows])) if rows else 0.0,
         "mean_policy_infer_ms": _mean_or_none([row["mean_policy_infer_ms"] for row in rows]),
         "mean_server_infer_ms": _mean_or_none([row["mean_server_infer_ms"] for row in rows]),
         "trajectory_h5": output_h5_path,
@@ -96,6 +114,37 @@ def write_metrics(output_dir, rows, output_h5_path, env_id, args):
     with summary_path.open("w") as f:
         json.dump(summary, f, indent=2)
 
+    report_path = output_dir / "failure_report.md"
+    with report_path.open("w") as f:
+        f.write("# RoboBenchMart VLA Failure Report\n\n")
+        f.write(f"- env_id: `{env_id}`\n")
+        f.write(f"- scene_dir: `{args.scene_dir}`\n")
+        f.write(f"- episodes: `{len(rows)}`\n")
+        f.write(f"- success_rate: `{summary['success_rate']:.3f}`\n")
+        f.write(f"- avg_episode_length: `{summary['avg_episode_length']:.1f}`\n")
+        f.write(f"- mean_action_smoothness: `{summary['mean_action_smoothness']}`\n")
+        f.write(f"- mean_action_out_of_bounds_ratio: `{summary['mean_action_out_of_bounds_ratio']}`\n")
+        f.write(f"- any_obj_placed_rate: `{summary['any_obj_placed_rate']:.3f}`\n")
+        f.write(f"- non_target_displacement_rate: `{summary['non_target_displacement_rate']:.3f}`\n\n")
+        f.write("## Episode Table\n\n")
+        f.write("| seed | success | length | obj placed ever | non-target moved | action oob | smoothness |\n")
+        f.write("| ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
+        for row in rows:
+            f.write(
+                f"| {row['seed']} | {int(row['success'])} | {row['elapsed_steps']} | "
+                f"{int(row['any_obj_placed'])} | {int(row['any_non_target_displaced'])} | "
+                f"{row['action_out_of_bounds_ratio']:.4f} | {row['action_smoothness']:.4f} |\n"
+            )
+        f.write("\n## Interpretation\n\n")
+        if summary["success_rate"] == 0.0:
+            f.write(
+                "The rollout did not finish the task under this configuration. "
+                "This report is still useful because it separates model-serving correctness, "
+                "action-space validity, object-placement progress, collateral object movement, "
+                "and inference latency.\n"
+            )
+
+    summary["failure_report_md"] = str(report_path)
     return summary
 
 
@@ -137,6 +186,7 @@ def parse_args(args=None):
     parser.add_argument("--vis", action="store_true", help="whether or not to open a GUI to visualize the solution live")
     parser.add_argument("--save-video", action="store_true", help="whether or not to save videos locally")
     parser.add_argument("--save-traj", action="store_true", help="whether or not to save trajectory locally")
+    parser.add_argument("--clip-actions", action="store_true", help="clip policy actions to the environment action space")
     parser.add_argument("--traj-name", type=str, help="The name of the trajectory .h5 file that will be created.")
     parser.add_argument("--shader", default="default", type=str, help="Change shader used for rendering. Default is 'default' which is very fast. Can also be 'rt' for ray tracing and generating photo-realistic renders. Can also be 'rt-fast' for a faster but lower quality ray-traced renderer")
      
@@ -237,6 +287,9 @@ def main(args) -> str:
         episode_actions = []
         policy_infer_ms = []
         server_infer_ms = []
+        any_obj_placed = False
+        any_non_target_displaced = False
+        final_robot_static = None
         # for i in range(args.max_horizon):
         while True:
             # obs['timestep_pad_mask'] = obs['timestep_pad_mask'].astype(np.bool_)
@@ -250,8 +303,15 @@ def main(args) -> str:
                 action = action.astype(np.float32)
                 action[8] = 0
                 action[9] = 0
+                if args.clip_actions:
+                    action = np.clip(action, env.action_space.low, env.action_space.high)
                 episode_actions.append(action.copy())
                 obs, reward, done, trunc, info = env.step(action)
+                any_obj_placed = any_obj_placed or bool(_info_scalar(info, "is_obj_placed", False))
+                any_non_target_displaced = any_non_target_displaced or bool(
+                    _info_scalar(info, "is_non_target_produncts_displaced", False)
+                )
+                final_robot_static = _info_scalar(info, "is_robot_static", None)
                 i += 1
                 if done or trunc or i >= args.max_horizon:
                     break
@@ -272,6 +332,7 @@ def main(args) -> str:
         solution_episode_lengths.append(elapsed_steps)
 
         successes.append(success)
+        action_oob_ratio, max_abs_action = _action_bounds_metrics(episode_actions, env.action_space)
         episode_rows.append(
             {
                 "traj_idx": traj_idx,
@@ -279,7 +340,12 @@ def main(args) -> str:
                 "robot_init_pose_seed": init_pose_seed,
                 "success": bool(success),
                 "elapsed_steps": int(elapsed_steps),
+                "any_obj_placed": bool(any_obj_placed),
+                "any_non_target_displaced": bool(any_non_target_displaced),
+                "final_robot_static": bool(final_robot_static) if final_robot_static is not None else None,
                 "action_smoothness": _action_smoothness(episode_actions),
+                "action_out_of_bounds_ratio": action_oob_ratio,
+                "max_abs_action": max_abs_action,
                 "mean_policy_infer_ms": _mean_or_none(policy_infer_ms),
                 "mean_server_infer_ms": _mean_or_none(server_infer_ms),
             }

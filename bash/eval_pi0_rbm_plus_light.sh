@@ -8,4 +8,5 @@ python scripts/eval_policy_client.py \
   --max-horizon 200 \
   --num-traj 3 \
   --save-video \
-  --sim-backend cpu
+  --sim-backend cpu \
+  --clip-actions
