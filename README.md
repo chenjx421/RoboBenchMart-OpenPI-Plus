@@ -118,9 +118,28 @@ The useful contribution here is the reproducible OpenPI-RoboBenchMart integratio
 
 A 20-rollout video run was also recorded with the best pi0.5 + RHC-10 setting. The video run reached 14/20 success; the no-video benchmark run reached 18/20 success.
 
-Successful examples:
+Successful video rollouts:
 
-- [`seed 0`](media/pick_to_basket_pi05_rhc10_seed_0.mp4)
-- [`seed 8`](media/pick_to_basket_pi05_rhc10_seed_8.mp4)
-- [`seed 12`](media/pick_to_basket_pi05_rhc10_seed_12.mp4)
-- [`seed 24`](media/pick_to_basket_pi05_rhc10_seed_24.mp4)
+- [`seed 0`](media/rollouts_20/0.mp4)
+- [`seed 8`](media/rollouts_20/8.mp4)
+- [`seed 12`](media/rollouts_20/12.mp4)
+- [`seed 24`](media/rollouts_20/24.mp4)
+- [`seed 32`](media/rollouts_20/32.mp4)
+- [`seed 36`](media/rollouts_20/36.mp4)
+- [`seed 40`](media/rollouts_20/40.mp4)
+- [`seed 48`](media/rollouts_20/48.mp4)
+- [`seed 52`](media/rollouts_20/52.mp4)
+- [`seed 60`](media/rollouts_20/60.mp4)
+- [`seed 72`](media/rollouts_20/72.mp4)
+- [`seed 84`](media/rollouts_20/84.mp4)
+- [`seed 88`](media/rollouts_20/88.mp4)
+- [`seed 92`](media/rollouts_20/92.mp4)
+
+Failure-analysis rollouts:
+
+- [`seed 4`](media/rollouts_20/4.mp4)
+- [`seed 20`](media/rollouts_20/20.mp4)
+- [`seed 44`](media/rollouts_20/44.mp4)
+- [`seed 56`](media/rollouts_20/56.mp4)
+- [`seed 64`](media/rollouts_20/64.mp4)
+- [`seed 80`](media/rollouts_20/80.mp4)
